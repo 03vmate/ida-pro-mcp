@@ -204,6 +204,8 @@ xrefs_to("ImportantExport", database="library")
 
 `database` accepts a session ID, filename, or input path. If omitted, tools use the database bound to the active context.
 
+Use `idalib_set_save_mode("unpacked" | "packed" | "compressed")` to change IDA's save mode for later saves; it does not save immediately. `idalib_save(..., delete_unpacked=True)` saves using the current mode and asks IDA to delete unpacked database component files after that save. Note: IDA's `unpacked` mode may still update the `.idb`/`.i64` when saving to that path.
+
 Use `--isolated-contexts` to enable strict per-transport isolation:
 
 ```sh
