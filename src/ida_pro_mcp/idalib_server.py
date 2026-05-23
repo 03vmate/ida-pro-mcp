@@ -15,6 +15,7 @@ from ida_pro_mcp.ida_mcp import MCP_SERVER, MCP_UNSAFE
 from ida_pro_mcp.ida_mcp.api_core import (
     ServerHealthResult,
     ServerWarmupResult,
+    _set_idb_save_mode,
     server_health,
     server_warmup,
 )
@@ -93,6 +94,14 @@ class IdalibCurrentResult(IdalibContextFields, total=False):
 class IdalibSaveResult(IdalibContextFields, total=False):
     ok: bool
     path: str
+    delete_unpacked: bool
+    flags: int
+    error: str | None
+
+
+class IdalibSetSaveModeResult(IdalibContextFields, total=False):
+    ok: bool
+    mode: str | None
     error: str | None
 
 
@@ -122,6 +131,7 @@ IDALIB_MANAGEMENT_TOOLS = {
     "idalib_list",
     "idalib_current",
     "idalib_save",
+    "idalib_set_save_mode",
     "idalib_health",
     "idalib_warmup",
 }
@@ -349,11 +359,15 @@ def idalib_current() -> IdalibCurrentResult:
 @tool
 def idalib_save(
     path: Annotated[str, "Optional destination path (default: current IDB path)"] = "",
+    delete_unpacked: Annotated[
+        bool,
+        "Delete unpacked database component files after this save (passes DBFL_KILL; default: false).",
+    ] = False,
     session_id: Annotated[
         Optional[str], "Optional session to activate before saving"
     ] = None,
 ) -> IdalibSaveResult:
-    """Save the active (or requested) IDA session database to disk."""
+    """Save the active or requested IDA session using its current save mode."""
 
     try:
         manager = get_session_manager()
@@ -374,15 +388,48 @@ def idalib_save(
                 "error": "Could not resolve IDB path",
             }
 
-        ok = bool(ida_loader.save_database(save_path, 0))
+        flags = ida_loader.DBFL_KILL if delete_unpacked else 0
+        ok = bool(ida_loader.save_database(save_path, flags))
         return {
             "ok": ok,
             "path": save_path,
+            "delete_unpacked": delete_unpacked,
+            "flags": flags,
             **_context_response_fields(context_id),
             "error": None if ok else "save_database returned false",
         }
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+@tool
+def idalib_set_save_mode(
+    mode: Annotated[
+        str,
+        "IDA database save mode: unpacked leaves component files unpacked; packed stores them in .idb/.i64; compressed deflates them in .idb/.i64. This does not save.",
+    ],
+    session_id: Annotated[
+        Optional[str], "Optional session to activate before changing save mode"
+    ] = None,
+) -> IdalibSetSaveModeResult:
+    """Set the active or requested IDA session's save mode without saving."""
+    try:
+        manager = get_session_manager()
+        context_id = _resolve_effective_context_id()
+
+        if session_id:
+            manager.bind_context(context_id, session_id, activate=True)
+        else:
+            manager.activate_context(context_id)
+
+        return {
+            "ok": True,
+            "mode": _set_idb_save_mode(mode),
+            **_context_response_fields(context_id),
+            "error": None,
+        }
+    except Exception as e:
+        return {"ok": False, "mode": mode or None, "error": str(e)}
 
 
 @tool

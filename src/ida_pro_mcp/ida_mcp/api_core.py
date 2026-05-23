@@ -14,6 +14,7 @@ import ida_lines
 import ida_search
 import ida_segment
 import idautils
+import ida_ida
 import ida_loader
 import ida_nalt
 import ida_typeinf
@@ -109,7 +110,31 @@ class ImportsQueryPage(TypedDict):
 class IdbSaveResult(TypedDict):
     ok: bool
     path: str | None
+    delete_unpacked: NotRequired[bool]
+    flags: NotRequired[int]
     error: NotRequired[str]
+
+
+class IdbSetSaveModeResult(TypedDict):
+    ok: bool
+    mode: str | None
+    error: NotRequired[str]
+
+
+_IDB_SAVE_MODES = {
+    "unpacked": ida_ida.IDB_UNPACKED,
+    "packed": ida_ida.IDB_PACKED,
+    "compressed": ida_ida.IDB_COMPRESSED,
+}
+
+
+def _set_idb_save_mode(mode: str) -> str:
+    requested = (mode or "").strip().lower()
+    if requested not in _IDB_SAVE_MODES:
+        valid = ", ".join(_IDB_SAVE_MODES)
+        raise ValueError(f"Invalid mode {mode!r}; expected one of: {valid}")
+    ida_ida.inf_set_pack_mode(_IDB_SAVE_MODES[requested])
+    return requested
 
 
 class FindRegexResult(TypedDict, total=False):
@@ -832,8 +857,12 @@ def imports_query(
 @idasync
 def idb_save(
     path: Annotated[str, "Optional destination path (default: current IDB path)"] = "",
+    delete_unpacked: Annotated[
+        bool,
+        "Delete unpacked database component files after this save (passes DBFL_KILL; default: false).",
+    ] = False,
 ) -> IdbSaveResult:
-    """Save active IDB to disk, optionally to a provided path."""
+    """Save active IDB using IDA's current database save mode."""
     try:
         save_path = path.strip() if path else ""
         if not save_path:
@@ -841,13 +870,34 @@ def idb_save(
         if not save_path:
             return {"ok": False, "path": None, "error": "Could not resolve IDB path"}
 
-        ok = bool(ida_loader.save_database(save_path, 0))
-        result: dict = {"ok": ok, "path": save_path}
+        flags = ida_loader.DBFL_KILL if delete_unpacked else 0
+        ok = bool(ida_loader.save_database(save_path, flags))
+        result: dict = {
+            "ok": ok,
+            "path": save_path,
+            "delete_unpacked": delete_unpacked,
+            "flags": flags,
+        }
         if not ok:
             result["error"] = "save_database returned false"
         return result
     except Exception as e:
         return {"ok": False, "path": path or None, "error": str(e)}
+
+
+@tool
+@idasync
+def idb_set_save_mode(
+    mode: Annotated[
+        str,
+        "IDA database save mode: unpacked leaves component files unpacked; packed stores them in .idb/.i64; compressed deflates them in .idb/.i64. This does not save.",
+    ],
+) -> IdbSetSaveModeResult:
+    """Set IDA's database save mode for later saves without saving now."""
+    try:
+        return {"ok": True, "mode": _set_idb_save_mode(mode)}
+    except Exception as e:
+        return {"ok": False, "mode": mode or None, "error": str(e)}
 
 
 @tool

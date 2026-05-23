@@ -48,6 +48,7 @@ IDALIB_MANAGEMENT_TOOLS = {
     "idalib_list",
     "idalib_current",
     "idalib_save",
+    "idalib_set_save_mode",
     "idalib_health",
     "idalib_warmup",
 }
@@ -157,6 +158,14 @@ class IdalibCurrentResult(IdalibContextFields, total=False):
 class IdalibSaveResult(IdalibContextFields, total=False):
     ok: bool
     path: str
+    delete_unpacked: bool
+    flags: int
+    error: str | None
+
+
+class IdalibSetSaveModeResult(IdalibContextFields, total=False):
+    ok: bool
+    mode: str | None
     error: str | None
 
 
@@ -1035,9 +1044,13 @@ def idalib_current() -> IdalibCurrentResult:
 @mcp.tool
 def idalib_save(
     path: Annotated[str, "Optional destination path (default: current IDB path)"] = "",
+    delete_unpacked: Annotated[
+        bool,
+        "Delete unpacked database component files after this save (passes DBFL_KILL; default: false).",
+    ] = False,
     session_id: Annotated[Optional[str], "Optional session to save"] = None,
 ) -> IdalibSaveResult:
-    """Save the selected database worker's IDB."""
+    """Save the selected database's IDB using its current save mode."""
     sup = _require_supervisor()
     try:
         context_id = sup.resolve_context_id()
@@ -1045,12 +1058,40 @@ def idalib_save(
         if session_id:
             sup.bind_context(context_id, session.session_id)
         tool_name = "idb_save" if session.backend == "gui" else "idalib_save"
-        result = sup.call_worker_tool(session, tool_name, {"path": path})
+        result = sup.call_worker_tool(
+            session,
+            tool_name,
+            {"path": path, "delete_unpacked": delete_unpacked},
+        )
         if isinstance(result, dict):
             return {**result, **sup.context_fields(context_id)}
         return {"ok": False, **sup.context_fields(context_id), "error": "Unexpected save result"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+@mcp.tool
+def idalib_set_save_mode(
+    mode: Annotated[
+        str,
+        "IDA database save mode: unpacked leaves component files unpacked; packed stores them in .idb/.i64; compressed deflates them in .idb/.i64. This does not save.",
+    ],
+    session_id: Annotated[Optional[str], "Optional session to update"] = None,
+) -> IdalibSetSaveModeResult:
+    """Set the selected database's IDA save mode without saving."""
+    sup = _require_supervisor()
+    try:
+        context_id = sup.resolve_context_id()
+        session = sup.resolve_session(session_id)
+        if session_id:
+            sup.bind_context(context_id, session.session_id)
+        tool_name = "idb_set_save_mode" if session.backend == "gui" else "idalib_set_save_mode"
+        result = sup.call_worker_tool(session, tool_name, {"mode": mode})
+        if isinstance(result, dict):
+            return {**result, **sup.context_fields(context_id)}
+        return {"ok": False, **sup.context_fields(context_id), "error": "Unexpected save mode result"}
+    except Exception as e:
+        return {"ok": False, "mode": mode or None, "error": str(e)}
 
 
 @mcp.tool
