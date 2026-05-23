@@ -32,6 +32,8 @@ class _FakeSupervisor(supmod.IdalibSupervisor):
         super().__init__(supmod.McpServer("test"), max_workers=4)
         self.forwarded: list[dict] = []
         self.opened: list[tuple[str, dict]] = []
+        self.saved: list[tuple[str, dict]] = []
+        self.save_modes: list[tuple[str, dict]] = []
 
     def _spawn_worker(self):
         return supmod.WorkerSession(
@@ -60,6 +62,7 @@ class _FakeSupervisor(supmod.IdalibSupervisor):
                             },
                         },
                         {"name": "idalib_open", "inputSchema": {"type": "object"}},
+                        {"name": "idalib_set_save_mode", "inputSchema": {"type": "object"}},
                         {"name": "list_instances", "inputSchema": {"type": "object"}},
                         {"name": "select_instance", "inputSchema": {"type": "object"}},
                     ]
@@ -88,6 +91,20 @@ class _FakeSupervisor(supmod.IdalibSupervisor):
                     "metadata": {},
                 },
             }
+        if name in {"idb_save", "idalib_save"}:
+            assert arguments is not None
+            self.saved.append((name, arguments))
+            return {
+                "ok": True,
+                "path": arguments["path"],
+                "delete_unpacked": arguments["delete_unpacked"],
+                "flags": 1 if arguments["delete_unpacked"] else 0,
+                "error": None,
+            }
+        if name in {"idb_set_save_mode", "idalib_set_save_mode"}:
+            assert arguments is not None
+            self.save_modes.append((name, arguments))
+            return {"ok": True, "mode": arguments["mode"], "error": None}
         return {"ok": True, "error": None}
 
 
@@ -220,6 +237,67 @@ def test_resolve_session_accepts_session_id_filename_and_context(tmp_path):
     assert sup.resolve_session("sample").session_id == "sample"
     assert sup.resolve_session("sample.bin").session_id == "sample"
     assert sup.resolve_session(None).session_id == "sample"
+
+
+def test_idalib_save_forwards_delete_unpacked(tmp_path):
+    sample = tmp_path / "sample.bin"
+    sample.write_bytes(b"x")
+    fake = _FakeSupervisor()
+    fake.open_session(str(sample), session_id="sample", context_id="ctx")
+    fake.mcp = _TransportMcp()
+    fake.context_bindings[supmod.SHARED_FALLBACK_CONTEXT_ID] = "sample"
+
+    old_supervisor = supmod.supervisor
+    supmod.supervisor = fake
+    try:
+        result = supmod.idalib_save(
+            "/tmp/sample.i64",
+            delete_unpacked=True,
+            session_id="sample",
+        )
+    finally:
+        supmod.supervisor = old_supervisor
+
+    assert result["ok"] is True
+    assert result["delete_unpacked"] is True
+    assert result["flags"] == 1
+    assert fake.saved == [
+        (
+            "idalib_save",
+            {
+                "path": "/tmp/sample.i64",
+                "delete_unpacked": True,
+            },
+        )
+    ]
+
+
+def test_idalib_set_save_mode_forwards_without_saving(tmp_path):
+    sample = tmp_path / "sample.bin"
+    sample.write_bytes(b"x")
+    fake = _FakeSupervisor()
+    fake.open_session(str(sample), session_id="sample", context_id="ctx")
+    fake.mcp = _TransportMcp()
+    fake.context_bindings[supmod.SHARED_FALLBACK_CONTEXT_ID] = "sample"
+
+    old_supervisor = supmod.supervisor
+    supmod.supervisor = fake
+    try:
+        result = supmod.idalib_set_save_mode("compressed", session_id="sample")
+    finally:
+        supmod.supervisor = old_supervisor
+
+    assert result["ok"] is True
+    assert result["mode"] == "compressed"
+    assert fake.save_modes == [
+        (
+            "idalib_set_save_mode",
+            {
+                "mode": "compressed",
+            },
+        )
+    ]
+    assert fake.saved == []
 
 
 def test_open_session_uses_matching_gui_instance(tmp_path):
